@@ -957,6 +957,47 @@ def test_handler_cannot_yield_request_after_tool_message() -> None:
     assert result["messages"][0].content == "cached"
 
 
+def test_handler_can_return_content_blocks() -> None:
+    """Test that handler can return message content blocks directly."""
+
+    content = [{"type": "text", "text": "cached content"}]
+
+    def content_blocks_handler(
+        _request: ToolCallRequest,
+        _execute: Callable[[ToolCallRequest], ToolMessage | Command],
+    ) -> list[dict]:
+        return content
+
+    tool_node = ToolNode([add], wrap_tool_call=content_blocks_handler)
+
+    result = tool_node.invoke(
+        {
+            "messages": [
+                AIMessage(
+                    "adding",
+                    tool_calls=[
+                        {
+                            "name": "add",
+                            "args": {"a": 1, "b": 2},
+                            "id": "call_content_blocks",
+                        }
+                    ],
+                )
+            ]
+        },
+        config=_create_config_with_runtime(),
+    )
+
+    assert isinstance(result, dict)
+    assert result["messages"] == [
+        ToolMessage(
+            content=content,
+            name="add",
+            tool_call_id="call_content_blocks",
+        )
+    ]
+
+
 def test_handler_can_short_circuit_with_command() -> None:
     """Test that handler can short-circuit by returning Command."""
 

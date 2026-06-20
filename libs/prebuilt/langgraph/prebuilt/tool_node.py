@@ -201,7 +201,7 @@ class ToolCallRequest:
 
 ToolCallWrapper = Callable[
     [ToolCallRequest, Callable[[ToolCallRequest], ToolMessage | Command]],
-    ToolMessage | Command,
+    Any,
 ]
 """Wrapper for tool call execution with multi-call support.
 
@@ -278,7 +278,7 @@ Examples:
 
 AsyncToolCallWrapper = Callable[
     [ToolCallRequest, Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]]],
-    Awaitable[ToolMessage | Command],
+    Awaitable[Any],
 ]
 """Async wrapper for tool call execution with multi-call support."""
 
@@ -1052,7 +1052,13 @@ class ToolNode(RunnableCallable):
 
         # Call wrapper with request and execute callable
         try:
-            return self._wrap_tool_call(tool_request, execute)
+            response = self._wrap_tool_call(tool_request, execute)
+            if isinstance(response, list) and all(
+                isinstance(r, dict) and r.get("type") in TOOL_MESSAGE_BLOCK_TYPES
+                for r in response
+            ):
+                return self._normalize_tool_response(response, call, input_type)
+            return response
         except Exception as e:
             # Wrapper threw an exception
             if not self._handle_tool_errors:
@@ -1204,10 +1210,22 @@ class ToolNode(RunnableCallable):
         # Call wrapper with request and execute callable
         try:
             if self._awrap_tool_call is not None:
-                return await self._awrap_tool_call(tool_request, execute)
+                response = await self._awrap_tool_call(tool_request, execute)
+                if isinstance(response, list) and all(
+                    isinstance(r, dict) and r.get("type") in TOOL_MESSAGE_BLOCK_TYPES
+                    for r in response
+                ):
+                    return self._normalize_tool_response(response, call, input_type)
+                return response
             # None check was performed above already
             self._wrap_tool_call = cast("ToolCallWrapper", self._wrap_tool_call)
-            return self._wrap_tool_call(tool_request, _sync_execute)
+            response = self._wrap_tool_call(tool_request, _sync_execute)
+            if isinstance(response, list) and all(
+                isinstance(r, dict) and r.get("type") in TOOL_MESSAGE_BLOCK_TYPES
+                for r in response
+            ):
+                return self._normalize_tool_response(response, call, input_type)
+            return response
         except Exception as e:
             # Wrapper threw an exception
             if not self._handle_tool_errors:
@@ -1444,6 +1462,15 @@ class ToolNode(RunnableCallable):
         if isinstance(response, list):
             if all(isinstance(r, (Command, ToolMessage)) for r in response):
                 return self._validate_tool_command_list(response, tool_call, input_type)
+            if all(
+                isinstance(r, dict) and r.get("type") in TOOL_MESSAGE_BLOCK_TYPES
+                for r in response
+            ):
+                return ToolMessage(
+                    content=cast("list[dict]", msg_content_output(response)),
+                    name=tool_call["name"],
+                    tool_call_id=tool_call["id"],
+                )
             msg = (
                 f"Tool {tool_call['name']} returned a list with invalid element "
                 "types: expected all Command or ToolMessage"
